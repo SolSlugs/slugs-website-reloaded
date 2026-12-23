@@ -1,11 +1,23 @@
 import { useState, useMemo } from "react";
 import { Switch } from '@headlessui/react';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
-import { Transaction, SystemProgram } from '@solana/web3.js';
+import { Transaction, TransactionInstruction, SystemProgram, PublicKey } from '@solana/web3.js';
 import { encode } from "@stablelib/base64";
 import { toast } from 'react-toastify';
 
 import { DiscordUser, VerifiedAddress } from '../Types';
+
+const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+
+/* The verify backend parses this text, both as a signed message and as a
+ * transaction memo. Keep the two in step. */
+function getLinkMessage(user: DiscordUser, address: string): string {
+    return `I am signing this to link my discord identity ${
+        user.username.replace(/\s/g, '')
+    }#${user.discriminator} with id ${
+        user.id
+    } to my solana wallet ${address}`;
+}
 
 interface PerformVerifyProps {
     user: DiscordUser;
@@ -88,12 +100,19 @@ export function PerformVerify(props: PerformVerifyProps) {
         }
 
         try {
+            const address = publicKey.toString();
+
             const transaction = new Transaction().add(
                 SystemProgram.transfer({
                     fromPubkey: publicKey,
                     toPubkey: publicKey,
                     lamports: 0,
-                })
+                }),
+                new TransactionInstruction({
+                    programId: MEMO_PROGRAM_ID,
+                    keys: [],
+                    data: Buffer.from(getLinkMessage(user, address), 'utf8'),
+                }),
             );
 
             const recentBlockHash = (await connection.getLatestBlockhash('confirmed')).blockhash;
@@ -102,8 +121,6 @@ export function PerformVerify(props: PerformVerifyProps) {
             transaction.recentBlockhash = recentBlockHash;
 
             const signedTransaction = await signTransaction(transaction);
-
-            const address = publicKey.toString();
 
             sendVerifyRequest(address, {
                 address,
@@ -123,13 +140,7 @@ export function PerformVerify(props: PerformVerifyProps) {
 
         const address = publicKey.toString();
 
-        const toSign = new TextEncoder().encode(
-            `I am signing this to link my discord identity ${
-                user!.username.replace(/\s/g, '')
-            }#${user!.discriminator} with id ${
-                user!.id
-            } to my solana wallet ${address}`
-        );
+        const toSign = new TextEncoder().encode(getLinkMessage(user, address));
 
         const sig = await signMessage!(
             toSign,
